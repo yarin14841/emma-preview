@@ -124,27 +124,39 @@
   });
 
   /* lead form */
-  const form = $('[data-form]');
-  if (form) {
+  /* brit offer dialog */
+  const ofd = $('[data-offer]');
+  if (ofd) {
+    let ofdFrom = null;
+    $$('[data-offer-open]').forEach((b) => b.addEventListener('click', () => { ofdFrom = b; ofd.showModal(); track('offer_open', { offer_id: 'brit150' }); }));
+    $('[data-offer-close]', ofd).addEventListener('click', () => ofd.close());
+    ofd.addEventListener('click', (e) => { if (e.target === ofd) ofd.close(); });
+    ofd.addEventListener('close', () => ofdFrom?.focus());
+  }
+
+  /* lead forms (contact + offer) */
+  $$('[data-form]').forEach((form) => {
+    const FID = form.dataset.form || 'lead', P = form.dataset.idp || '';
+    const evFixed = form.querySelector('input[type=hidden][name=event]');
     const M = JSON.parse(form.dataset.msg);
     const fName = form.elements.name, fPhone = form.elements.phone, evSet = $('.fld--ev', form);
     const status = $('[data-status]', form), submit = $('.form__submit', form), label = $('[data-submit-label]', form), labelText = label.textContent;
     const test = form.dataset.test === 'true', endpoint = form.dataset.endpoint;
     Object.entries(attr).forEach(([k, v]) => { if (form.elements[k]) form.elements[k].value = v; });
     const preset = d.body.dataset.event; // event pages preset the event and hide the choice
-    if (preset) { const r = form.querySelector(`input[name=event][value="${preset}"]`); if (r) r.checked = true; }
+    if (preset && !evFixed) { const r = form.querySelector(`input[name=event][value="${preset}"]`); if (r) r.checked = true; }
 
     let started = false;
-    form.addEventListener('focusin', () => { if (!started) { started = true; track('form_start', { form_id: 'lead' }); } });
+    form.addEventListener('focusin', () => { if (!started) { started = true; track('form_start', { form_id: FID }); } });
 
     const norm = (v) => v.replace(/[\s\-().]/g, '').replace(/^\+972/, '0').replace(/^972/, '0');
     const okPhone = (v) => /^0(5\d{8}|[23489]\d{7}|7\d{8})$/.test(norm(v));
-    const setErr = (el, errId, msg) => { el.setAttribute('aria-invalid', msg ? 'true' : 'false'); d.getElementById(errId).textContent = msg || ''; };
+    const setErr = (el, errId, msg) => { if (!el) return; el.setAttribute('aria-invalid', msg ? 'true' : 'false'); d.getElementById(P + errId).textContent = msg || ''; };
     const validate = () => {
       const bad = [];
       if (fName.value.trim().length < 2) { setErr(fName, 'e-name', M.name); bad.push(fName); } else setErr(fName, 'e-name', '');
       if (!okPhone(fPhone.value)) { setErr(fPhone, 'e-phone', M.phone); bad.push(fPhone); } else setErr(fPhone, 'e-phone', '');
-      const ev = form.querySelector('input[name=event]:checked');
+      const ev = evFixed || form.querySelector('input[name=event]:checked');
       if (!ev) { setErr(evSet, 'e-event', M.event); bad.push(form.querySelector('input[name=event]')); } else setErr(evSet, 'e-event', '');
       return bad;
     };
@@ -153,7 +165,7 @@
 
     const done = (title, text) => {
       form.hidden = true;
-      const box = $('[data-done]'); box.hidden = false;
+      const box = $('[data-done]', form.parentElement); box.hidden = false;
       $('[data-done-title]', box).textContent = title; $('[data-done-text]', box).textContent = text || '';
       box.focus();
     };
@@ -162,14 +174,14 @@
       if (submit.getAttribute('aria-busy') === 'true') return;
       status.textContent = ''; status.classList.remove('is-err');
       const bad = validate();
-      if (bad.length) { bad[0].focus(); track('form_error', { form_id: 'lead', error_count: bad.length }); return; }
+      if (bad.length) { bad[0].focus(); track('form_error', { form_id: FID, error_count: bad.length }); return; }
       if (form.elements.website.value) return; // honeypot; server must also rate-limit
 
       const data = Object.fromEntries(new FormData(form));
       delete data.website;
       data.phone = norm(data.phone);
       data.submitted_at = new Date().toISOString();
-      const fp = `${data.phone}|${data.event}`;
+      const fp = `${data.phone}|${data.event}|${FID}`;
       if (store.get('emma_last_lead') === fp) { done(M.success, ''); return; } // duplicate: no second conversion
 
       submit.setAttribute('aria-busy', 'true'); label.textContent = M.loading;
@@ -182,15 +194,15 @@
         const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
         if (!res.ok) throw new Error(String(res.status));
         store.set('emma_last_lead', fp);
-        track('generate_lead', { form_id: 'lead', event_type: data.event }); // only after confirmed delivery
+        track('generate_lead', { form_id: FID, event_type: data.event }); // only after confirmed delivery
         done(M.success, '');
       } catch {
         submit.removeAttribute('aria-busy'); label.textContent = labelText;
         status.classList.add('is-err'); status.textContent = M.error;
-        track('form_error', { form_id: 'lead', error_type: 'network' });
+        track('form_error', { form_id: FID, error_type: 'network' });
       }
     });
-  }
+  });
 
   $$('[data-year]').forEach((y) => { y.textContent = new Date().getFullYear(); });
 }
